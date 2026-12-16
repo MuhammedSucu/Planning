@@ -355,7 +355,8 @@
   /* Rendez-vous qui chevauche un cours des enfants : semi-transparent, le cours se lit à travers (à droite) */
   .ev.main.overkid{background:color-mix(in srgb,var(--evbg) 50%,transparent);box-shadow:inset 2px 0 0 var(--evbar),inset 0 0 0 1px color-mix(in srgb,var(--evbar) 35%,transparent);}
   .ev.ghost.under:not(.prayer){text-align:right;color:#6E6E7A;background:rgba(96,96,120,.11);}
-  .tz-chip{font-size:11.5px;color:var(--muted);background:var(--surface-2);border-radius:999px;padding:3px 9px;white-space:nowrap;}
+  .tz-chip{font:inherit;font-size:11.5px;color:var(--muted);background:var(--surface-2);border:none;border-radius:999px;padding:3px 9px;white-space:nowrap;cursor:pointer;}
+  .tz-chip:hover{color:var(--text, #1A1A2E);}
   .ev-tz{opacity:.75;font-weight:400;}
   .presrow{background:color-mix(in srgb,var(--accent, #5B47F0) 7%,#fff);border-bottom:1px solid var(--line);}
   .presband{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:600;color:var(--accent, #5B47F0);padding:4px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--line-soft);background:color-mix(in srgb,var(--accent, #5B47F0) 10%,transparent);}
@@ -557,7 +558,11 @@ const pad = n => String(n).padStart(2,"0");
    Les anciens créneaux sans fuseau sont considérés à l'heure de Dubaï.
    ===================================================================== */
 const DEFAULT_TZ = "Asia/Dubai";
-const VIEW_TZ = (() => { try{ return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TZ; }catch(e){ return DEFAULT_TZ; } })();
+const DEVICE_TZ = (() => { try{ return Intl.DateTimeFormat().resolvedOptions().timeZone || DEFAULT_TZ; }catch(e){ return DEFAULT_TZ; } })();
+/* Fuseau choisi (Dubaï, Istanbul, France), mémorisé sur cet appareil ; sinon celui de l'appareil */
+const TZ_CHOICES = [["Asia/Dubai","Dubaï"],["Europe/Istanbul","Istanbul"],["Europe/Paris","France"]];
+const VIEW_TZ = (() => { try{ const t = localStorage.getItem("planning.tz"); if(t && TZ_CHOICES.some(c => c[0] === t)) return t; }catch(e){} return DEVICE_TZ; })();
+function setViewTz(tz){ try{ if(tz === DEVICE_TZ) localStorage.removeItem("planning.tz"); else localStorage.setItem("planning.tz", tz); }catch(e){} location.reload(); }
 const TZ_NAMES = {"Asia/Dubai":"Dubaï", "Europe/Istanbul":"Istanbul", "Europe/Paris":"France", "Europe/London":"Londres", "Asia/Muscat":"Oman", "Asia/Riyadh":"Riyad", "Asia/Qatar":"Qatar", "Europe/Berlin":"Allemagne", "Europe/Zurich":"Suisse", "Europe/Brussels":"Belgique", "America/New_York":"New York", "UTC":"UTC"};
 const tzName = tz => TZ_NAMES[tz] || String(tz).split("/").pop().replace(/_/g, " ");
 const _tzFmt = {};
@@ -602,7 +607,9 @@ const addDays = (d,n) => { const r = new Date(d); r.setDate(r.getDate()+n); retu
 const firstOfMonth = (d,n=0) => new Date(d.getFullYear(), d.getMonth()+n, 1);
 const wd = d => (d.getDay()+6)%7;
 const startOfWeek = d => addDays(d, -wd(d));
-const todayDate = () => { const d = new Date(); d.setHours(0,0,0,0); return d; };
+/* Maintenant, dans le fuseau affiché */
+function viewNow(){ const w = tzWall(VIEW_TZ, Date.now()); return new Date(w.y, w.m - 1, w.d, Math.floor(w.min / 60), w.min % 60); }
+const todayDate = () => { const d = viewNow(); d.setHours(0,0,0,0); return d; };
 const shortDate = d => d.getDate() + " " + d.toLocaleDateString("fr-FR",{month:"short"}).replace(".","");
 const whenLabel = e => { const d = parse(e.date); return d.toLocaleDateString("fr-FR",{weekday:"long", day:"numeric", month:"long"}) + " · " + fmt(e.start) + "–" + fmt(e.end); };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -1052,12 +1059,12 @@ function scheduleRender(){
 }
 const DRAG = {active:false, pendingRender:false};
 /* La ligne « maintenant » avance toute seule (et le planning passe au jour suivant à minuit) */
-let _nowDay = iso(new Date());
+let _nowDay = iso(viewNow());
 function tickNow(){
-  const d = iso(new Date());
+  const d = iso(viewNow());
   const busy = DRAG.active || ED || document.querySelector(".overlay");
   if(d !== _nowDay){ if(busy) return; _nowDay = d; if(S.user) renderApp(); return; }
-  const now = new Date(), m = now.getHours()*60 + now.getMinutes();
+  const now = viewNow(), m = now.getHours()*60 + now.getMinutes();
   document.querySelectorAll(".nowline").forEach(el => {
     const inR = m >= START_HOUR*60 && m <= END_HOUR*60;
     el.style.display = inR ? "" : "none";
@@ -1273,7 +1280,7 @@ function renderApp(){
   const sc2 = document.querySelector(".tg-scroll");
   if(sc2){
     if(S.firstScroll || prevScroll === null){
-      const target = Math.min(Math.max(new Date().getHours() - 2, 8), END_HOUR - 6);
+      const target = Math.min(Math.max(viewNow().getHours() - 2, 8), END_HOUR - 6);
       sc2.scrollTop = (target - START_HOUR) * HOUR_PX;
       S.firstScroll = false;
     } else sc2.scrollTop = prevScroll;
@@ -1386,7 +1393,7 @@ function quickCreate(){
   const today = todayDate();
   const [a, b] = visibleRange();
   const day = today >= a && today <= b ? today : S.date;
-  const now = new Date();
+  const now = viewNow();
   let m = iso(day) === iso(today) ? Math.ceil((now.getHours()*60 + now.getMinutes()) / 30) * 30 : 9*60;
   if(m < START_HOUR*60 || m > END_HOUR*60 - 60) m = 9*60;
   openEditor({mode:"create", date:iso(day), start:m});
@@ -1597,7 +1604,7 @@ function renderTimeGrid(dates, items){
       body += `<div class="pr-tick" data-t="${p.text}" style="top:${(p.min - START_HOUR*60) / 60 * HOUR_PX}px" title="${p.label} ${p.text}"></div>`;
     });
     if(di === today){
-      const now = new Date(), m = now.getHours()*60 + now.getMinutes();
+      const now = viewNow(), m = now.getHours()*60 + now.getMinutes();
       const inR = m >= START_HOUR*60 && m <= END_HOUR*60;
       body += `<div class="nowline" style="top:${(Math.min(Math.max(m, START_HOUR*60), END_HOUR*60)-START_HOUR*60)/60*HOUR_PX}px;${inR ? "" : "display:none"}"></div>`;
     }
@@ -1660,7 +1667,7 @@ function renderCalendar(main){
   const items = buildItems();
   const wk = isoWeek(S.view === "month" ? addDays(startOfWeek(firstOfMonth(S.date)), 7) : startOfWeek(S.date));
   let h = `<div class="toolbar"><div class="tb-left">
-      <h1><span>${periodLabel()}</span></h1>${S.view !== "month" ? `<span class="badge-w">S${wk}</span>` : ""}<span class="tz-chip" title="Les heures sont affichées dans le fuseau de votre appareil (${esc(VIEW_TZ)})">Heure ${/^[AEÉIOU]/.test(tzName(VIEW_TZ)) ? "d'" : "de "}${esc(tzName(VIEW_TZ))}</span>
+      <h1><span>${periodLabel()}</span></h1>${S.view !== "month" ? `<span class="badge-w">S${wk}</span>` : ""}<select class="tz-chip" id="tz-pick" aria-label="Fuseau horaire affiché" title="Fuseau horaire affiché">${(TZ_CHOICES.some(c => c[0] === VIEW_TZ) ? TZ_CHOICES : TZ_CHOICES.concat([[VIEW_TZ, tzName(VIEW_TZ)]])).map(([tz, n]) => `<option value="${esc(tz)}" ${tz === VIEW_TZ ? "selected" : ""}>Heure ${/^[AEÉIOU]/.test(n) ? "d'" : "de "}${esc(n)}</option>`).join("")}</select>
       <div class="arrows"><button class="sq-btn" id="prev" aria-label="Précédent">${I.left}</button><button class="sq-btn" id="next" aria-label="Suivant">${I.right}</button></div>
       <button class="text-btn" id="today">Aujourd'hui</button></div>
     <div class="tb-right">
@@ -1689,6 +1696,7 @@ function bindCalendar(main){
   s.onblur = () => { S.searchFocus = false; };
 
   const la = $("lg-all"); if(la) la.onclick = () => { S.allCats = !S.allCats; renderApp(); };
+  const tzp = $("tz-pick"); if(tzp) tzp.onchange = () => setViewTz(tzp.value);
   const lc = $("lg-clean"); if(lc) lc.onclick = openCleanup;
   main.querySelectorAll("[data-addcat]").forEach(b => b.onclick = () => { if(b.dataset.addcat === "perso") S.allCats = true; openCatPopover(b.dataset.addcat, null, b.getBoundingClientRect()); });
   main.querySelectorAll("[data-editcat]").forEach(b => b.onclick = () => openCatPopover(b.dataset.cal, b.dataset.editcat, b.getBoundingClientRect()));
